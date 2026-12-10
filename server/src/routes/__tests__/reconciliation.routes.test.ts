@@ -208,7 +208,7 @@ describe('POST /api/reconciliation/:id/invoice/:invoiceNo/refetch', () => {
     expect(res.status).toBe(400);
   });
 
-  it('marks invoice excluded with warning when QBO returns null', async () => {
+  it('warns without excluding when QBO returns no invoice', async () => {
     await seedToken();
     const doc = await makeReconciliation([
       makeInvoice({ invoiceNo: '999' }),
@@ -220,8 +220,33 @@ describe('POST /api/reconciliation/:id/invoice/:invoiceNo/refetch', () => {
       .post(`/api/reconciliation/${doc.id}/invoice/999/refetch`);
 
     expect(res.status).toBe(200);
-    expect(res.body.data.invoice.excluded).toBe(true);
+    expect(res.body.data.invoice.excluded).toBe(false);
     expect(res.body.data.invoice.parseWarnings.some((w: string) => w.includes('not found'))).toBe(true);
+    vi.restoreAllMocks();
+  });
+
+  it('imports every current line when a single-line invoice became multi-line', async () => {
+    await seedToken();
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989', lineId: '1', notes: 'keep me' }),
+    ]);
+
+    vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:1', lineId: '1', rate: 42.5, amountBilled: 212.5 }),
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:2', lineId: '2', rate: 85, amountBilled: 340 }),
+    ]);
+
+    const res = await request(app)
+      .post(`/api/reconciliation/${doc.id}/invoice/9989/refetch`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.invoice.rowKey).toBe('9989:1');
+    expect(res.body.data.invoice.excluded).toBe(false);
+    expect(res.body.data.invoice.notes).toBe('keep me');
+    expect(res.body.data.invoices.map((i: { rowKey: string }) => i.rowKey)).toEqual(['9989:1', '9989:2']);
+
+    const saved = await ReconciliationMonth.findById(doc.id);
+    expect(saved!.invoices.map((i) => i.rowKey)).toEqual(['9989:1', '9989:2']);
     vi.restoreAllMocks();
   });
 

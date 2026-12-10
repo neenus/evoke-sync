@@ -120,60 +120,145 @@ export function createManualInvoice(input: ManualInvoiceInput): InvoiceRow {
   };
 }
 
+/** Warnings an older refetch wrote when it excluded a row by itself. */
+function isRefetchAutoExcludeWarning(w: string): boolean {
+  return w.includes('not found in QBO on') && w.includes('auto-excluded');
+}
+
+function addWarning(row: IInvoiceRow, warning: string): void {
+  if (!row.parseWarnings.includes(warning)) row.parseWarnings.push(warning);
+}
+
+/** Copy QBO-sourced fields onto a row, keeping the user's sessions, notes, exclusion and overrides. */
+function applyQBOFields(row: IInvoiceRow, fresh: InvoiceRow): void {
+  row.rowKey = fresh.rowKey;
+  row.lineId = fresh.lineId;
+  row.clientName = fresh.clientName;
+  row.serviceType = fresh.serviceType;
+  row.hoursBilled = fresh.hoursBilled;
+  row.rate = fresh.rate;
+  row.amountBilled = fresh.amountBilled;
+  row.isInsurance = fresh.isInsurance;
+  row.description = fresh.description;
+
+  if (!row.practitionerOverridden) {
+    row.practitioner = fresh.practitioner;
+  }
+
+  // An earlier refetch could exclude a row on its own when it failed to match the
+  // line. The line is in QBO, so undo that exclusion. A row the user excluded
+  // carries no such warning and stays excluded.
+  if (row.parseWarnings.some(isRefetchAutoExcludeWarning)) {
+    row.parseWarnings = row.parseWarnings.filter((w) => !isRefetchAutoExcludeWarning(w));
+    row.excluded = false;
+  }
+}
+
+/**
+ * Refresh a QBO invoice in place from QBO's current state.
+ *
+ * The whole invoice is refreshed, not only the requested row, because its line
+ * layout may have changed since the pull (e.g. a single-line invoice edited into
+ * two lines). Existing rows are matched to the current lines by rowKey, then by
+ * QBO line id, then (legacy rows saved without a line id) by service type. Lines
+ * with no existing row are inserted after the invoice's rows. Rows whose line is
+ * gone get a warning only: a refetch never excludes a row by itself.
+ *
+ * Returns the requested row (its rowKey may have changed, e.g. `9989` → `9989:1`).
+ */
 export async function refetchInvoiceFromQBO(
   doc: IReconciliationMonthDocument,
   rowKey: string,
   tokenDoc: IQBOTokenDocument,
   supervisorDetails: string,
 ): Promise<IInvoiceRow> {
-  const existing = doc.invoices.find((inv) => getRowKey(inv) === rowKey);
-  if (!existing) throw new Error(`Invoice ${rowKey} not found in reconciliation`);
-  if (existing.isManual) throw new Error('Cannot refetch a manual invoice from QBO');
+  const target = doc.invoices.find((inv) => getRowKey(inv) === rowKey);
+  if (!target) throw new Error(`Invoice ${rowKey} not found in reconciliation`);
+  if (target.isManual) throw new Error('Cannot refetch a manual invoice from QBO');
 
+  const invoiceNo = target.invoiceNo;
   const today = new Date().toISOString().slice(0, 10);
-  const freshRows = await qboService.fetchInvoiceByNumber(tokenDoc, existing.invoiceNo);
+  const freshRows = await qboService.fetchInvoiceByNumber(tokenDoc, invoiceNo);
+  const siblings = doc.invoices.filter((inv) => !inv.isManual && inv.invoiceNo === invoiceNo);
 
   if (freshRows.length === 0) {
-    existing.excluded = true;
-    existing.parseWarnings.push(
-      `Invoice ${existing.invoiceNo} not found in QBO on ${today} — auto-excluded`,
-    );
-    return existing;
+    for (const row of siblings) {
+      addWarning(
+        row,
+        `Invoice ${invoiceNo} not found in QBO on ${today} — row left unchanged; ` +
+          'exclude it if the invoice was deleted',
+      );
+    }
+    return target;
   }
 
-  // Match this row's line; a legacy single row still matches a single-line invoice.
-  const fresh =
-    freshRows.find((r) => getRowKey(r) === getRowKey(existing)) ??
-    (freshRows.length === 1 ? freshRows[0] : undefined);
+  const unmatched = [...freshRows];
+  const take = (pred: (r: InvoiceRow) => boolean): InvoiceRow | undefined => {
+    const idx = unmatched.findIndex(pred);
+    return idx === -1 ? undefined : unmatched.splice(idx, 1)[0];
+  };
 
-  if (!fresh) {
-    existing.excluded = true;
-    existing.parseWarnings.push(
-      `Invoice ${existing.invoiceNo} line ${existing.lineId ?? '?'} not found in QBO on ${today} ` +
-        `(invoice now has ${freshRows.length} lines) — auto-excluded; start a new pull to import all lines`,
-    );
-    return existing;
+  const matches = new Map<IInvoiceRow, InvoiceRow>();
+  for (const row of siblings) {
+    const fresh = take((r) => getRowKey(r) === getRowKey(row));
+    if (fresh) matches.set(row, fresh);
+  }
+  // Same QBO line, different key: the invoice changed between single- and multi-line.
+  for (const row of siblings) {
+    if (matches.has(row) || !row.lineId) continue;
+    const fresh = take((r) => r.lineId === row.lineId);
+    if (fresh) matches.set(row, fresh);
+  }
+  // Legacy rows saved before line ids were stored.
+  for (const row of siblings) {
+    if (matches.has(row) || row.lineId) continue;
+    const fresh = take((r) => r.serviceType === row.serviceType) ?? take(() => true);
+    if (fresh) matches.set(row, fresh);
   }
 
-  existing.rowKey = fresh.rowKey;
-  existing.lineId = fresh.lineId;
-  existing.clientName = fresh.clientName;
-  existing.serviceType = fresh.serviceType;
-  existing.hoursBilled = fresh.hoursBilled;
-  existing.rate = fresh.rate;
-  existing.amountBilled = fresh.amountBilled;
-  existing.isInsurance = fresh.isInsurance;
-  existing.description = fresh.description;
-
-  if (!existing.practitionerOverridden) {
-    existing.practitioner = fresh.practitioner;
+  const lineCount = freshRows.length;
+  for (const row of siblings) {
+    const fresh = matches.get(row);
+    if (fresh) {
+      const previousKey = getRowKey(row);
+      applyQBOFields(row, fresh);
+      if (getRowKey(fresh) !== previousKey) {
+        addWarning(
+          row,
+          `Invoice ${invoiceNo} now has ${lineCount} line${lineCount === 1 ? '' : 's'} in QBO ` +
+            `(refetched ${today}) — check this row's session groups belong to this line`,
+        );
+      }
+    } else {
+      addWarning(
+        row,
+        `Invoice ${invoiceNo} line ${row.lineId ?? '?'} is no longer in QBO (checked ${today}) — ` +
+          'row left unchanged; exclude it if it should not be reconciled',
+      );
+    }
+    recalcInvoice({ invoice: row, supervisorDetails, month: doc.month });
   }
 
-  recalcInvoice({
-    invoice: existing,
-    supervisorDetails,
-    month: doc.month,
-  });
+  if (unmatched.length > 0) {
+    // New lines are for the same client; carry over a practitioner the user chose.
+    const chosen = siblings.find((r) => r.practitionerOverridden);
+    const newRows: InvoiceRow[] = unmatched.map((fresh) => ({
+      ...fresh,
+      ...(chosen ? { practitioner: chosen.practitioner, practitionerOverridden: true } : {}),
+      parseWarnings: [
+        ...fresh.parseWarnings,
+        `Line ${fresh.lineId ?? '?'} of invoice ${invoiceNo} added from QBO on ${today}`,
+      ],
+    }));
 
-  return existing;
+    const lastSiblingIdx = Math.max(...siblings.map((r) => doc.invoices.indexOf(r)));
+    doc.invoices.splice(lastSiblingIdx + 1, 0, ...(newRows as IInvoiceRow[]));
+
+    for (const fresh of newRows) {
+      const inserted = doc.invoices.find((inv) => getRowKey(inv) === getRowKey(fresh));
+      if (inserted) recalcInvoice({ invoice: inserted, supervisorDetails, month: doc.month });
+    }
+  }
+
+  return target;
 }
