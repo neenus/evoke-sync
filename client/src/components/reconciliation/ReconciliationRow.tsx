@@ -146,7 +146,7 @@ export function ReconciliationRow({ invoice, reconciliationId, readOnly, expande
     if (readOnly) return;
     setConfirmState({
       title: 'Refetch from QBO',
-      message: 'Refetch this invoice from QBO? Your session groups, notes, and exclusion status will be preserved.',
+      message: 'Refetch this invoice from QBO? Any lines added in QBO are imported as new rows. Your session groups, notes, and exclusion status will be preserved.',
       onConfirm: async () => {
         setConfirmState(null);
         setActionError('');

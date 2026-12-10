@@ -283,7 +283,9 @@ router.post(
     const updated = await refetchInvoiceFromQBO(doc, req.params.rowKey, tokenDoc, env.DEFAULT_SUPERVISOR);
     await doc.save();
 
-    res.json({ success: true, data: { invoice: updated } });
+    // Refetch may re-key, add or flag several rows of the invoice; return them all.
+    const invoices = doc.invoices.filter((inv) => !inv.isManual && inv.invoiceNo === updated.invoiceNo);
+    res.json({ success: true, data: { invoice: updated, invoices } });
   }),
 );
 

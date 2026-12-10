@@ -273,13 +273,14 @@ describe('refetchInvoiceFromQBO', () => {
     vi.restoreAllMocks();
   });
 
-  it('marks excluded with parseWarning when QBO returns null', async () => {
-    const doc = await makeReconciliation([makeInvoice({ invoiceNo: '1004' })]);
+  it('warns but does not exclude when QBO returns no invoice', async () => {
+    const doc = await makeReconciliation([makeInvoice({ invoiceNo: '1004', rate: 80 })]);
 
     vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([]);
 
     const updated = await refetchInvoiceFromQBO(doc, '1004', fakeTokenDoc, 'X');
-    expect(updated.excluded).toBe(true);
+    expect(updated.excluded).toBe(false);
+    expect(updated.rate).toBe(80);
     expect(updated.parseWarnings.some((w) => w.includes('not found in QBO'))).toBe(true);
     vi.restoreAllMocks();
   });
@@ -298,13 +299,15 @@ describe('refetchInvoiceFromQBO', () => {
     const updated = await refetchInvoiceFromQBO(doc, '2001:2', fakeTokenDoc, 'X');
     expect(updated.rate).toBe(95);
     expect(updated.serviceType).toBe('Reading Remediation');
-    expect(doc.invoices[0].rate).toBe(100);
+    // The whole invoice is refreshed, so sibling lines pick up QBO changes too.
+    expect(doc.invoices[0].rate).toBe(110);
+    expect(doc.invoices).toHaveLength(2);
     vi.restoreAllMocks();
   });
 
-  it('excludes a row whose line no longer exists on a multi-line invoice', async () => {
+  it('warns but does not exclude a row whose line no longer exists in QBO', async () => {
     const doc = await makeReconciliation([
-      makeInvoice({ invoiceNo: '2002', rowKey: '2002:3', lineId: '3' }),
+      makeInvoice({ invoiceNo: '2002', rowKey: '2002:3', lineId: '3', rate: 70 }),
     ]);
 
     vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([
@@ -313,8 +316,150 @@ describe('refetchInvoiceFromQBO', () => {
     ]);
 
     const updated = await refetchInvoiceFromQBO(doc, '2002:3', fakeTokenDoc, 'X');
-    expect(updated.excluded).toBe(true);
+    expect(updated.excluded).toBe(false);
+    expect(updated.rate).toBe(70);
     expect(updated.parseWarnings.some((w) => w.includes('line 3'))).toBe(true);
+    // The lines that are in QBO now are imported.
+    expect(doc.invoices.map((i) => i.rowKey)).toEqual(['2002:3', '2002:1', '2002:2']);
+    vi.restoreAllMocks();
+  });
+
+  it('splits a row pulled as single-line when the invoice now has several lines', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: '9988', rowKey: '9988' }),
+      makeInvoice({
+        invoiceNo: '9989',
+        rowKey: '9989',
+        lineId: '1',
+        practitioner: 'Chosen Practitioner',
+        practitionerOverridden: true,
+        notes: 'my note',
+        hoursBilled: 6.5,
+        rate: 85,
+        amountBilled: 552.5,
+        sessionGroups: [{ sessionLength: 30, sessionDates: ['3', '10'], qboDescription: '' }],
+      }),
+      makeInvoice({ invoiceNo: '9990', rowKey: '9990' }),
+    ]);
+
+    vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:1', lineId: '1', practitioner: 'Unknown', hoursBilled: 5, rate: 42.5, amountBilled: 212.5 }),
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:2', lineId: '2', practitioner: 'Unknown', hoursBilled: 4, rate: 85, amountBilled: 340 }),
+    ]);
+
+    const updated = await refetchInvoiceFromQBO(doc, '9989', fakeTokenDoc, 'X');
+
+    expect(updated.rowKey).toBe('9989:1');
+    expect(updated.excluded).toBe(false);
+    expect(updated.rate).toBe(42.5);
+    expect(updated.amountBilled).toBe(212.5);
+    expect(updated.notes).toBe('my note');
+    expect(updated.practitioner).toBe('Chosen Practitioner');
+    expect(updated.sessionGroups).toHaveLength(1);
+    expect(updated.actualHours).toBe(1);
+    expect(updated.parseWarnings.some((w) => w.includes('auto-excluded'))).toBe(false);
+
+    expect(doc.invoices.map((i) => i.rowKey)).toEqual(['9988', '9989:1', '9989:2', '9990']);
+    const added = doc.invoices[2];
+    expect(added.rate).toBe(85);
+    expect(added.amountBilled).toBe(340);
+    expect(added.excluded).toBe(false);
+    expect(added.practitioner).toBe('Chosen Practitioner');
+    expect(added.sessionGroups).toHaveLength(0);
+    expect(added.action).toBe('awaiting_data');
+    vi.restoreAllMocks();
+  });
+
+  it('is idempotent: refetching a split invoice again adds no duplicate rows', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989', lineId: '1' }),
+    ]);
+    const fresh = [
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:1', lineId: '1' }),
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:2', lineId: '2' }),
+    ];
+    vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue(fresh);
+
+    await refetchInvoiceFromQBO(doc, '9989', fakeTokenDoc, 'X');
+    await refetchInvoiceFromQBO(doc, '9989:2', fakeTokenDoc, 'X');
+
+    expect(doc.invoices.map((i) => i.rowKey)).toEqual(['9989:1', '9989:2']);
+    vi.restoreAllMocks();
+  });
+
+  it('matches a legacy row saved without rowKey or lineId to a line of the same service', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: '9991', rowKey: undefined, lineId: undefined, serviceType: 'Math Remediation', notes: 'keep' }),
+    ]);
+
+    vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([
+      makeInvoice({ invoiceNo: '9991', rowKey: '9991:1', lineId: '1', serviceType: 'Reading Remediation' }),
+      makeInvoice({ invoiceNo: '9991', rowKey: '9991:2', lineId: '2', serviceType: 'Math Remediation' }),
+    ]);
+
+    const updated = await refetchInvoiceFromQBO(doc, '9991', fakeTokenDoc, 'X');
+    expect(updated.rowKey).toBe('9991:2');
+    expect(updated.notes).toBe('keep');
+    expect(doc.invoices.map((i) => i.rowKey)).toEqual(['9991:2', '9991:1']);
+    vi.restoreAllMocks();
+  });
+
+  it('collapses a multi-line row back to single-line when the invoice now has one line', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: '3001', rowKey: '3001:1', lineId: '1', notes: 'line one' }),
+      makeInvoice({ invoiceNo: '3001', rowKey: '3001:2', lineId: '2' }),
+    ]);
+
+    vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([
+      makeInvoice({ invoiceNo: '3001', rowKey: '3001', lineId: '1', amountBilled: 300 }),
+    ]);
+
+    const updated = await refetchInvoiceFromQBO(doc, '3001:2', fakeTokenDoc, 'X');
+    expect(doc.invoices[0].rowKey).toBe('3001');
+    expect(doc.invoices[0].notes).toBe('line one');
+    expect(doc.invoices[0].amountBilled).toBe(300);
+    expect(updated.rowKey).toBe('3001:2');
+    expect(updated.excluded).toBe(false);
+    expect(updated.parseWarnings.some((w) => w.includes('line 2'))).toBe(true);
+    vi.restoreAllMocks();
+  });
+
+  it('undoes an earlier refetch auto-exclusion once the line is matched', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({
+        invoiceNo: '9989',
+        rowKey: '9989',
+        lineId: '1',
+        excluded: true,
+        parseWarnings: [
+          'Invoice 9989 line 1 not found in QBO on 2026-12-10 (invoice now has 2 lines) — auto-excluded; start a new pull to import all lines',
+          'unrelated warning',
+        ],
+      }),
+    ]);
+
+    vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:1', lineId: '1' }),
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:2', lineId: '2' }),
+    ]);
+
+    const updated = await refetchInvoiceFromQBO(doc, '9989', fakeTokenDoc, 'X');
+    expect(updated.excluded).toBe(false);
+    expect(updated.parseWarnings).toContain('unrelated warning');
+    expect(updated.parseWarnings.some((w) => w.includes('auto-excluded'))).toBe(false);
+    vi.restoreAllMocks();
+  });
+
+  it('keeps a row the user excluded excluded after refetch', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: '4001', rowKey: '4001', excluded: true }),
+    ]);
+    vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([
+      makeInvoice({ invoiceNo: '4001', rowKey: '4001' }),
+    ]);
+
+    const updated = await refetchInvoiceFromQBO(doc, '4001', fakeTokenDoc, 'X');
+    expect(updated.excluded).toBe(true);
     vi.restoreAllMocks();
   });
 
