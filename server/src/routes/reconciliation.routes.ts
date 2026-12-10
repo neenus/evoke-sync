@@ -306,7 +306,13 @@ router.patch(
 
     const { sessionGroups, notes, practitioner, rate, noSessions } = result.data;
 
-    if (notes !== undefined) invoice.notes = notes;
+    // Notes belong to the invoice: save them on every line of a multi-line QBO invoice.
+    if (notes !== undefined) {
+      const lines = invoice.isManual
+        ? [invoice]
+        : doc.invoices.filter((inv) => !inv.isManual && inv.invoiceNo === invoice.invoiceNo);
+      for (const line of lines) line.notes = notes;
+    }
 
     recalcInvoice({
       invoice,

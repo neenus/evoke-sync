@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { InvoiceRow } from '../../types';
 import { formatCAD, formatDelta } from '../../utils/formatters';
 import { getRowKey, rowKeyParam } from '../../utils/invoiceRow';
-import { InvoiceGroup, invoiceTotals } from '../../utils/invoiceGroups';
+import { InvoiceGroup, invoiceTotals, invoiceNote } from '../../utils/invoiceGroups';
 import { ConfirmModal } from '../shared/ConfirmModal';
 import { ReconciliationRow, ACTION_LABEL, ACTION_STYLE } from './ReconciliationRow';
 
@@ -27,6 +27,12 @@ export function InvoiceGroupCard({
 }: Props) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [refetchError, setRefetchError] = useState('');
+  const [open, setOpen] = useState(false);
+  const note = invoiceNote(group.lines);
+  const [noteDraft, setNoteDraft] = useState(note);
+  const [noteError, setNoteError] = useState('');
+
+  useEffect(() => setNoteDraft(note), [note]);
 
   const rowProps = (inv: InvoiceRow) => ({
     invoice: inv,
@@ -49,6 +55,23 @@ export function InvoiceGroupCard({
     ? `${group.totalLines} lines`
     : `${group.lines.length} of ${group.totalLines} lines`;
   const deltaStyle = t.delta > 0 ? 'text-orange-600' : t.delta < 0 ? 'text-red-600' : 'text-gray-500';
+
+  // Notes belong to the invoice: the server saves them on every line.
+  async function saveNote() {
+    if (noteDraft === note) return;
+    setNoteError('');
+    try {
+      await axios.patch(
+        `/api/reconciliation/${reconciliationId}/invoice/${rowKeyParam(group.lines[0])}`,
+        { notes: noteDraft },
+        { withCredentials: true },
+      );
+      onRefresh();
+    } catch (err) {
+      const msg = axios.isAxiosError(err) ? err.response?.data?.error : 'Saving notes failed';
+      setNoteError(String(msg ?? 'Saving notes failed'));
+    }
+  }
 
   async function refetch() {
     setConfirmOpen(false);
@@ -78,11 +101,15 @@ export function InvoiceGroupCard({
         />
       )}
 
-      <div className="flex items-center px-4 py-3 bg-gray-50 rounded-t-lg border-b border-gray-200">
+      <div
+        className={`flex items-center px-4 py-3 bg-gray-50 cursor-pointer hover:bg-gray-100 ${open ? 'rounded-t-lg border-b border-gray-200' : 'rounded-lg'}`}
+        onClick={() => setOpen((o) => !o)}
+      >
         <div className="flex-1 grid grid-cols-6 gap-2 text-sm items-center">
           <span className={`font-semibold col-span-2 ${t.excluded ? 'line-through text-gray-400' : 'text-gray-900'}`}>
             {group.clientName}
             <span className="ml-2 text-xs font-normal text-gray-500">#{group.invoiceNo} · {linesLabel}</span>
+            {note && <span title="Has notes" className="text-xs text-blue-500 ml-2">📝</span>}
           </span>
           <span className="text-xs text-gray-500">Billed {formatCAD(t.amountBilled)}</span>
           <span className="text-gray-600">{t.hoursBilled}h → {t.actualHours}h</span>
@@ -101,23 +128,39 @@ export function InvoiceGroupCard({
         </div>
         {!readOnly && (
           <button
-            onClick={() => setConfirmOpen(true)}
+            onClick={(e) => { e.stopPropagation(); setConfirmOpen(true); }}
             className="text-xs ml-3 shrink-0 px-2 py-1 bg-blue-50 text-blue-700 rounded hover:bg-blue-100"
             title="Refetch all lines of this invoice from QBO"
           >
             🔄 Refetch
           </button>
         )}
+        <span className="text-gray-400 ml-2">{open ? '▲' : '▼'}</span>
       </div>
 
       {refetchError && <p className="px-4 pt-2 text-xs text-red-600">{refetchError}</p>}
 
+      {open && (
       <div className="p-2 pl-6 space-y-2">
+        <div className="px-2 pt-1">
+          <label className="text-xs text-gray-500">Invoice notes (private — not synced to QBO)</label>
+          <textarea
+            value={noteDraft}
+            disabled={readOnly}
+            onChange={(e) => setNoteDraft(e.target.value)}
+            onBlur={saveNote}
+            rows={2}
+            className="w-full mt-1 border border-gray-300 rounded px-2 py-1 text-sm disabled:bg-gray-100"
+            placeholder="Optional notes for this invoice"
+          />
+          {noteError && <p className="text-xs text-red-600">{noteError}</p>}
+        </div>
         {group.lines.map((inv, idx) => (
           <ReconciliationRow
             key={getRowKey(inv)}
             {...rowProps(inv)}
             showRefetch={false}
+            showNotes={false}
             lineLabel={
               group.lines.length === group.totalLines
                 ? `Line ${group.lineNumbers[idx]}`
@@ -126,6 +169,7 @@ export function InvoiceGroupCard({
           />
         ))}
       </div>
+      )}
     </div>
   );
 }

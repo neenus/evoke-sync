@@ -169,6 +169,36 @@ describe('POST /api/reconciliation/:id/invoice', () => {
   });
 });
 
+describe('PATCH notes on a multi-line invoice', () => {
+  it('saves the note on every line of the invoice and nowhere else', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:1', lineId: '1', notes: 'old' }),
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:2', lineId: '2' }),
+      makeInvoice({ invoiceNo: '9990', rowKey: '9990', notes: 'other invoice' }),
+    ]);
+
+    const res = await request(app)
+      .patch(`/api/reconciliation/${doc.id}/invoice/${encodeURIComponent('9989:2')}`)
+      .send({ notes: 'invoice note' });
+
+    expect(res.status).toBe(200);
+    const saved = await ReconciliationMonth.findById(doc.id);
+    expect(saved!.invoices.map((i) => i.notes)).toEqual(['invoice note', 'invoice note', 'other invoice']);
+  });
+
+  it('keeps notes per row for manual invoices', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: 'MANUAL-1', rowKey: 'MANUAL-1', isManual: true }),
+      makeInvoice({ invoiceNo: 'MANUAL-2', rowKey: 'MANUAL-2', isManual: true }),
+    ]);
+
+    await request(app).patch(`/api/reconciliation/${doc.id}/invoice/MANUAL-1`).send({ notes: 'only me' });
+
+    const saved = await ReconciliationMonth.findById(doc.id);
+    expect(saved!.invoices.map((i) => i.notes)).toEqual(['only me', '']);
+  });
+});
+
 describe('POST /api/reconciliation/:id/invoice/:invoiceNo/refetch', () => {
   it('overwrites QBO-source fields and returns updated invoice', async () => {
     await seedToken();

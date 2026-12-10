@@ -108,3 +108,12 @@ export function invoiceTotals(lines: GroupableRow[]): InvoiceTotals {
     excluded: included.length === 0,
   };
 }
+
+/**
+ * The invoice's note. Notes are saved on every line of an invoice; lines saved
+ * before that may still hold different notes, which are joined.
+ */
+export function invoiceNote(lines: { notes?: string }[]): string {
+  const notes = [...new Set(lines.map((l) => (l.notes ?? '').trim()).filter(Boolean))];
+  return notes.join('\n\n');
+}

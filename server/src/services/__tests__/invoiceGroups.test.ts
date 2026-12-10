@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupInvoiceLines, invoiceTotals } from '../invoiceGroups';
+import { groupInvoiceLines, invoiceTotals, invoiceNote } from '../invoiceGroups';
 import { makeInvoice } from '../../__tests__/helpers';
 
 describe('groupInvoiceLines', () => {
@@ -81,5 +81,19 @@ describe('invoiceTotals', () => {
     const t = invoiceTotals([line({ excluded: true }), line({ excluded: true })]);
     expect(t.excluded).toBe(true);
     expect(t.amountBilled).toBe(0);
+  });
+});
+
+describe('invoiceNote', () => {
+  it('returns the shared note once', () => {
+    expect(invoiceNote([{ notes: 'call parent' }, { notes: 'call parent' }])).toBe('call parent');
+  });
+
+  it('joins different notes saved on separate lines before notes were per invoice', () => {
+    expect(invoiceNote([{ notes: 'first' }, { notes: '' }, { notes: 'second' }])).toBe('first\n\nsecond');
+  });
+
+  it('is empty when no line has a note', () => {
+    expect(invoiceNote([{ notes: '' }, { notes: '  ' }])).toBe('');
   });
 });
