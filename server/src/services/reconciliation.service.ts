@@ -2,6 +2,7 @@ import { IInvoiceRow, ISessionGroup, IReconciliationMonthDocument } from '../mod
 import { InvoiceAction, InvoiceRow, SessionGroup } from '../types';
 import { generateDescription } from './descriptionGenerator.service';
 import { qboService, getRowKey } from './qbo.service';
+import { invoiceNote } from './invoiceGroups';
 
 export { getRowKey };
 import { IQBOTokenDocument } from '../models/QBOToken.model';
@@ -244,8 +245,10 @@ export async function refetchInvoiceFromQBO(
   if (unmatched.length > 0) {
     // New lines are for the same client; carry over a practitioner the user chose.
     const chosen = siblings.find((r) => r.practitionerOverridden);
+    const note = invoiceNote(siblings);
     const newRows: InvoiceRow[] = unmatched.map((fresh) => ({
       ...fresh,
+      notes: note,
       ...(chosen ? { practitioner: chosen.practitioner, practitionerOverridden: true } : {}),
       parseWarnings: [
         ...fresh.parseWarnings,

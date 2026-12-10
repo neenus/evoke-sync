@@ -19,6 +19,8 @@ interface Props {
   lineLabel?: string;
   /** The invoice card shows Refetch for multi-line invoices. */
   showRefetch?: boolean;
+  /** Notes are per invoice; the invoice card shows them for multi-line invoices. */
+  showNotes?: boolean;
 }
 
 export const ACTION_STYLE: Record<string, string> = {
@@ -37,7 +39,7 @@ export const ACTION_LABEL: Record<string, string> = {
 
 type ConfirmState = { title: string; message: string; onConfirm: () => void } | null;
 
-export function ReconciliationRow({ invoice, reconciliationId, readOnly, expanded, onToggle, practitionerOptions, onUpdate, onRefresh, lineLabel, showRefetch = true }: Props) {
+export function ReconciliationRow({ invoice, reconciliationId, readOnly, expanded, onToggle, practitionerOptions, onUpdate, onRefresh, lineLabel, showRefetch = true, showNotes = true }: Props) {
   const [excluded, setExcluded] = useState(Boolean(invoice.excluded));
   const [sessionGroups, setSessionGroups] = useState<SessionGroup[]>(invoice.sessionGroups);
   const [rawDates, setRawDates] = useState<string[]>(() =>
@@ -215,7 +217,7 @@ export function ReconciliationRow({ invoice, reconciliationId, readOnly, expande
           <div className="flex-1 grid grid-cols-6 gap-2 text-sm">
             <span className={`font-medium col-span-2 ${excluded ? 'line-through text-gray-400' : 'text-gray-900'}`}>
               {lineLabel ?? invoice.clientName}
-              {invoice.notes && (
+              {showNotes && invoice.notes && (
                 <span title="Has notes" className="text-xs text-blue-500 ml-2">📝</span>
               )}
               {invoice.isManual && (
@@ -425,6 +427,7 @@ export function ReconciliationRow({ invoice, reconciliationId, readOnly, expande
               )}
             </div>
 
+            {showNotes && (
             <div>
               <label className="text-xs text-gray-500">Notes (private — not synced to QBO)</label>
               <textarea
@@ -439,6 +442,7 @@ export function ReconciliationRow({ invoice, reconciliationId, readOnly, expande
                 placeholder="Optional notes for your reference"
               />
             </div>
+            )}
 
             {saving && <p className="text-xs text-blue-500">Saving…</p>}
 

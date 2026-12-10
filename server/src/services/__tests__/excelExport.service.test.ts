@@ -33,9 +33,9 @@ const line2 = {
 describe('generateReconciliationExcel multi-line invoices', () => {
   it('shows a multi-line invoice as an invoice row followed by its line rows', async () => {
     const doc = await makeReconciliation([
-      makeInvoice(line1),
+      makeInvoice({ ...line1, notes: 'invoice note' }),
       makeInvoice({ invoiceNo: '9990', rowKey: '9990', clientName: 'Sam Lee', practitioner: 'Jane Doe', amountBilled: 100, actualAmount: 100, delta: 0, action: 'no_change' }),
-      makeInvoice(line2),
+      makeInvoice({ ...line2, notes: 'invoice note' }),
     ]);
     const wb = await load(await generateReconciliationExcel(doc, 'Supervisor'));
 
@@ -45,6 +45,10 @@ describe('generateReconciliationExcel multi-line invoices', () => {
     expect(rows[inv][1]).toBe('Alexis Goodman');
     expect(rows[inv][2]).toBe('(2 lines)');
     expect(rows[inv].slice(4, 11)).toEqual(['6.5', '', '$552.50', '5.5', '$467.50', '$-85.00', '🔴 Credit Memo']);
+    // The note belongs to the invoice: on the invoice row only.
+    expect(rows[inv][13]).toBe('invoice note');
+    expect(rows[inv + 1][13] ?? '').toBe('');
+    expect(rows[inv + 2][13] ?? '').toBe('');
     expect(rows[inv + 1][0]).toBe('  Line 1');
     expect(rows[inv + 1][2]).toBe('Academic Strategies - Other');
     expect(rows[inv + 1][9]).toBe('$0.00');

@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { IReconciliationMonthDocument } from '../models/ReconciliationMonth.model';
 import { IInvoiceRow } from '../models/ReconciliationMonth.model';
-import { groupInvoiceLines, invoiceTotals, InvoiceGroup } from './invoiceGroups';
+import { groupInvoiceLines, invoiceTotals, invoiceNote, InvoiceGroup } from './invoiceGroups';
 
 // ─── Colour constants (matching existing Python tool) ─────────────────────────
 
@@ -209,7 +209,7 @@ function buildPractitionerSheet(
   PRAC_COLS.forEach((_, i) => headerCell(hRow, i + 1, PRAC_COLS[i], 'midBlue'));
   hRow.height = 20;
 
-  const addLineRow = (inv: IInvoiceRow, invoiceCell: string, clientCell: string) => {
+  const addLineRow = (inv: IInvoiceRow, invoiceCell: string, clientCell: string, notesCell: string) => {
     const { bg, text } = actionColors(inv.action);
 
     // Session groups as readable string
@@ -232,7 +232,7 @@ function buildPractitionerSheet(
       inv.isManual ? `${actionLabel(inv.action)} (Manual)` : actionLabel(inv.action),
       sgText,
       descText,
-      inv.notes,
+      notesCell,
     ]);
 
     // Colour the action cell
@@ -257,7 +257,7 @@ function buildPractitionerSheet(
   for (const group of groupInvoiceLines(invoices, allInvoices)) {
     if (group.totalLines === 1) {
       const [inv] = group.lines;
-      addLineRow(inv, inv.isManual ? '' : inv.invoiceNo, inv.clientName);
+      addLineRow(inv, inv.isManual ? '' : inv.invoiceNo, inv.clientName, inv.notes);
       continue;
     }
 
@@ -275,10 +275,10 @@ function buildPractitionerSheet(
       cad(t.actualAmount),
       cad(t.delta),
       actionLabel(t.action),
-      '', '', '',
+      '', '', invoiceNote(group.lines),
     ]);
     styleInvoiceRow(invRow, 14, 11, t.action);
-    group.lines.forEach((inv, idx) => addLineRow(inv, lineLabel(group, idx), ''));
+    group.lines.forEach((inv, idx) => addLineRow(inv, lineLabel(group, idx), '', ''));
   }
 
   // Totals row

@@ -481,6 +481,20 @@ describe('refetchInvoiceFromQBO', () => {
     vi.restoreAllMocks();
   });
 
+  it('gives lines added on refetch the invoice note', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989', lineId: '1', notes: 'invoice note' }),
+    ]);
+    vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:1', lineId: '1' }),
+      makeInvoice({ invoiceNo: '9989', rowKey: '9989:2', lineId: '2' }),
+    ]);
+
+    await refetchInvoiceFromQBO(doc, '9989', fakeTokenDoc, 'X');
+    expect(doc.invoices.map((i) => i.notes)).toEqual(['invoice note', 'invoice note']);
+    vi.restoreAllMocks();
+  });
+
   it('throws when called on a manual invoice', async () => {
     const doc = await makeReconciliation([
       makeInvoice({ invoiceNo: 'MANUAL-1', isManual: true }),
