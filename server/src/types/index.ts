@@ -101,9 +101,15 @@ export interface InvoiceRow {
   clientName: string;
   practitioner: string;
   serviceType: string;
+  /** Hours billed; per-session QBO lines are converted from sessions × length. */
   hoursBilled: number;
+  /** Hourly rate; per-session QBO lines are converted from the session price. */
   rate: number;
   amountBilled: number;
+  /** QBO Qty of a per-session line (number of sessions billed). */
+  billedSessions?: number;
+  /** Session length in minutes stated on a per-session QBO line. */
+  billedSessionLength?: number;
   isInsurance: boolean;
   actualHours: number;
   actualAmount: number;

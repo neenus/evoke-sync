@@ -38,6 +38,10 @@ export interface InvoiceRow {
   hoursBilled: number;
   rate: number;
   amountBilled: number;
+  /** QBO Qty of a per-session line (number of sessions billed). */
+  billedSessions?: number;
+  /** Session length in minutes stated on a per-session QBO line. */
+  billedSessionLength?: number;
   isInsurance: boolean;
   actualHours: number;
   actualAmount: number;

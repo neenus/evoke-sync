@@ -138,6 +138,8 @@ function applyQBOFields(row: IInvoiceRow, fresh: InvoiceRow): void {
   row.hoursBilled = fresh.hoursBilled;
   row.rate = fresh.rate;
   row.amountBilled = fresh.amountBilled;
+  row.billedSessions = fresh.billedSessions;
+  row.billedSessionLength = fresh.billedSessionLength;
   row.isInsurance = fresh.isInsurance;
   row.description = fresh.description;
 

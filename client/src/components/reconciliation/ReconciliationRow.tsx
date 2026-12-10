@@ -222,6 +222,11 @@ export function ReconciliationRow({ invoice, reconciliationId, readOnly, expande
             </span>
             <span className="text-gray-500 text-xs">{invoice.serviceType}</span>
             <span className="text-gray-600">
+              {invoice.billedSessionLength ? (
+                <span title="Billed per session in QBO, shown here as hours">
+                  {invoice.billedSessions} × {invoice.billedSessionLength} min ·{' '}
+                </span>
+              ) : null}
               {invoice.hoursBilled}h → {invoice.actualHours}h
               {invoice.noSessions && (
                 <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-700 font-semibold align-middle">

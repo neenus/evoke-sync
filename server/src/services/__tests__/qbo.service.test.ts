@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeQBOInvoice, resolveServiceType, detectServiceType, getRowKey } from '../qbo.service';
+import { normalizeQBOInvoice, resolveServiceType, detectServiceType, getRowKey, parseBilledSessionLength } from '../qbo.service';
 import type { QBOInvoice, QBOInvoiceLine } from '../../types';
 
 function salesLine(
@@ -125,5 +125,77 @@ describe('normalizeQBOInvoice', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].serviceType).toBe('Academic Strategies');
     expect(rows[0].practitioner).toBe('Unknown');
+  });
+});
+
+describe('parseBilledSessionLength', () => {
+  it('reads QBO "(N minutes each)" wording', () => {
+    expect(parseBilledSessionLength('Dates of service (30 minutes each): November 2, 9.')).toBe(30);
+    expect(parseBilledSessionLength('Dates of Service (45 minutes each): November 4.')).toBe(45);
+  });
+
+  it('reads hour wording as minutes', () => {
+    expect(parseBilledSessionLength('Dates of Service (1 hour each): November 5, 11.')).toBe(60);
+    expect(parseBilledSessionLength('Dates of Service (1.5 hours each): November 5.')).toBe(90);
+  });
+
+  it("reads the app's generated wording", () => {
+    expect(parseBilledSessionLength('Dates of service: 30 minutes on each of November 2, 9')).toBe(30);
+  });
+
+  it('returns undefined when no length or conflicting lengths are stated', () => {
+    expect(parseBilledSessionLength('11.75 hours of Reading Remediation for the month of November')).toBeUndefined();
+    expect(parseBilledSessionLength('')).toBeUndefined();
+    expect(
+      parseBilledSessionLength('(30 minutes each): November 2. (60 minutes each): November 4.'),
+    ).toBeUndefined();
+  });
+
+  it('accepts the same length stated twice', () => {
+    expect(parseBilledSessionLength('(30 minutes each): Nov 2. (30 minutes each): Nov 9.')).toBe(30);
+  });
+});
+
+describe('normalizeQBOInvoice per-session lines', () => {
+  it('converts per-session lines of a multi-line invoice to hours and hourly rate', () => {
+    const rows = normalizeQBOInvoice(
+      invoice([
+        salesLine('1', 'Academic Strategies - Other', 5, 42.5, 'Dates of Service (30 minutes each): November 2,9,16,23,30.'),
+        salesLine('2', 'Academic Strategies - Other', 4, 85, 'Dates of Service (60 minutes each): November 4,11,18,25.'),
+      ]),
+    );
+    expect(rows[0]).toMatchObject({ hoursBilled: 2.5, rate: 85, amountBilled: 212.5, billedSessions: 5, billedSessionLength: 30 });
+    expect(rows[1]).toMatchObject({ hoursBilled: 4, rate: 85, amountBilled: 340, billedSessions: 4, billedSessionLength: 60 });
+  });
+
+  it('converts a single-line per-session invoice and rounds to cents', () => {
+    const [row] = normalizeQBOInvoice(
+      invoice([salesLine('1', 'Reading Remediation', 3, 57.3333, 'Dates of service (40 minutes each): November 2, 3, 8.')]),
+    );
+    expect(row.hoursBilled).toBe(2);
+    expect(row.rate).toBe(86);
+    expect(row.billedSessions).toBe(3);
+    expect(row.billedSessionLength).toBe(40);
+  });
+
+  it('reads the length from the sales line, not the memo', () => {
+    const [row] = normalizeQBOInvoice(
+      invoice([salesLine('1', 'Reading Remediation', 4, 86)], {
+        CustomerMemo: { value: 'Sessions were (30 minutes each) last term' },
+      }),
+    );
+    expect(row.hoursBilled).toBe(4);
+    expect(row.rate).toBe(86);
+    expect(row.billedSessionLength).toBeUndefined();
+  });
+
+  it('leaves hourly lines unchanged', () => {
+    const [row] = normalizeQBOInvoice(
+      invoice([salesLine('1', 'Reading Remediation', 11.75, 86, '11.75 hours of Reading Remediation for the month of November')]),
+    );
+    expect(row.hoursBilled).toBe(11.75);
+    expect(row.rate).toBe(86);
+    expect(row.billedSessions).toBeUndefined();
+    expect(row.billedSessionLength).toBeUndefined();
   });
 });

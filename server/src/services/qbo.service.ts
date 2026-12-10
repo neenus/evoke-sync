@@ -2,7 +2,7 @@ import axios from 'axios';
 import { env } from '../config/env';
 import { IQBOTokenDocument } from '../models/QBOToken.model';
 import { oauthService } from './oauth.service';
-import { QBOInvoice, QBOQueryResponse, QBOCompanyInfo, QBOCustomer, QBOItem, InvoiceRow } from '../types';
+import { QBOInvoice, QBOQueryResponse, QBOCompanyInfo, QBOCustomer, QBOItem, QBOInvoiceLine, InvoiceRow } from '../types';
 
 const QBO_BASE_URLS = {
   sandbox: 'https://sandbox-quickbooks.api.intuit.com',
@@ -43,6 +43,53 @@ export function resolveServiceType(itemName: string | undefined, text: string): 
 function extractPractitioner(description: string): string {
   const match = PRACTITIONER_REGEX.exec(description);
   return match ? match[1] : 'Unknown';
+}
+
+const SESSION_LENGTH_PATTERNS = [
+  // QBO insurance receipts: "Dates of service (30 minutes each): …", "(1 hour each)"
+  /\((\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?)\s+each\)/gi,
+  // descriptionGenerator: "Dates of service: 30 minutes on each of …"
+  /(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?)\s+on each of/gi,
+];
+
+/**
+ * Session length in minutes stated in a QBO line description, or undefined.
+ * A line that states one is billed per session (Qty = sessions, UnitPrice =
+ * price of one session). Conflicting lengths in one line are ambiguous → undefined.
+ */
+export function parseBilledSessionLength(description: string): number | undefined {
+  const lengths = new Set<number>();
+  for (const pattern of SESSION_LENGTH_PATTERNS) {
+    for (const m of description.matchAll(pattern)) {
+      const n = parseFloat(m[1]);
+      lengths.add(/^h/i.test(m[2]) ? n * 60 : n);
+    }
+  }
+  if (lengths.size !== 1) return undefined;
+  const [minutes] = lengths;
+  return minutes > 0 ? minutes : undefined;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Hours and hourly rate for a sales line. Per-session lines are converted
+ * (hours = sessions × length / 60, rate = session price × 60 / length) so the
+ * rest of the app can stay hourly; the original Qty and length are kept for display.
+ */
+function billedQuantity(
+  line: QBOInvoiceLine | undefined,
+): Pick<InvoiceRow, 'hoursBilled' | 'rate' | 'billedSessions' | 'billedSessionLength'> {
+  const qty = line?.SalesItemLineDetail?.Qty ?? 0;
+  const unitPrice = line?.SalesItemLineDetail?.UnitPrice ?? 0;
+  const length = parseBilledSessionLength(line?.Description ?? '');
+  if (!length) return { hoursBilled: qty, rate: unitPrice };
+  return {
+    hoursBilled: round2((qty * length) / 60),
+    rate: round2((unitPrice * 60) / length),
+    billedSessions: qty,
+    billedSessionLength: length,
+  };
 }
 
 /** Resolve the unique row key, tolerating rows persisted before `rowKey` existed. */
@@ -102,8 +149,7 @@ export function normalizeQBOInvoice(inv: QBOInvoice): InvoiceRow[] {
         ...baseRow(inv, text),
         lineId: mainLine?.Id,
         serviceType: resolveServiceType(mainLine?.SalesItemLineDetail?.ItemRef?.name, text),
-        hoursBilled: mainLine?.SalesItemLineDetail?.Qty ?? 0,
-        rate: mainLine?.SalesItemLineDetail?.UnitPrice ?? 0,
+        ...billedQuantity(mainLine),
         amountBilled: inv.TotalAmt,
       },
     ];
@@ -117,8 +163,7 @@ export function normalizeQBOInvoice(inv: QBOInvoice): InvoiceRow[] {
       rowKey: `${inv.DocNumber}:${lineId}`,
       lineId,
       serviceType: resolveServiceType(line.SalesItemLineDetail?.ItemRef?.name, text),
-      hoursBilled: line.SalesItemLineDetail?.Qty ?? 0,
-      rate: line.SalesItemLineDetail?.UnitPrice ?? 0,
+      ...billedQuantity(line),
       amountBilled: line.Amount,
     };
   });
