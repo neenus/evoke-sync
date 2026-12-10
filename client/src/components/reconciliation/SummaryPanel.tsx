@@ -1,6 +1,7 @@
 import { InvoiceRow } from '../../types';
 import { formatCAD, formatDelta, actionLabel } from '../../utils/formatters';
 import { getRowKey } from '../../utils/invoiceRow';
+import { groupInvoiceLines, invoiceTotals } from '../../utils/invoiceGroups';
 
 interface Props {
   invoices: InvoiceRow[];
@@ -11,12 +12,18 @@ export function SummaryPanel({ invoices }: Props) {
   const totalActual = invoices.reduce((s, i) => s + i.actualAmount, 0);
   const totalDelta = totalActual - totalBilled;
 
+  // Counts are per invoice: a multi-line QBO invoice counts once, with its combined result.
+  const groups = groupInvoiceLines(invoices);
+  const invoiceActions = groups.map((g) => invoiceTotals(g.lines)).filter((t) => !t.excluded).map((t) => t.action);
   const counts = {
-    awaiting_data: invoices.filter((i) => i.action === 'awaiting_data').length,
-    additional_charge: invoices.filter((i) => i.action === 'additional_charge').length,
-    credit_memo: invoices.filter((i) => i.action === 'credit_memo').length,
-    no_change: invoices.filter((i) => i.action === 'no_change').length,
+    awaiting_data: invoiceActions.filter((a) => a === 'awaiting_data').length,
+    additional_charge: invoiceActions.filter((a) => a === 'additional_charge').length,
+    credit_memo: invoiceActions.filter((a) => a === 'credit_memo').length,
+    no_change: invoiceActions.filter((a) => a === 'no_change').length,
   };
+
+  const deltaClass = (delta: number) =>
+    delta > 0 ? 'text-orange-600' : delta < 0 ? 'text-red-600' : 'text-gray-500';
 
   return (
     <div className="space-y-6">
@@ -62,18 +69,46 @@ export function SummaryPanel({ invoices }: Props) {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {invoices.map((inv) => (
-              <tr key={getRowKey(inv)} className="hover:bg-gray-50">
-                <td className="px-3 py-2 font-medium">{inv.practitioner}</td>
-                <td className="px-3 py-2">{inv.clientName}</td>
-                <td className="px-3 py-2">{formatCAD(inv.amountBilled)}</td>
-                <td className="px-3 py-2">{formatCAD(inv.actualAmount)}</td>
-                <td className={`px-3 py-2 font-medium ${inv.delta > 0 ? 'text-orange-600' : inv.delta < 0 ? 'text-red-600' : 'text-gray-500'}`}>
-                  {formatDelta(inv.delta)}
-                </td>
-                <td className="px-3 py-2">{actionLabel(inv.action)}</td>
-              </tr>
-            ))}
+            {groups.map((group) => {
+              if (group.totalLines === 1) {
+                const [inv] = group.lines;
+                return (
+                  <tr key={getRowKey(inv)} className="hover:bg-gray-50">
+                    <td className="px-3 py-2 font-medium">{inv.practitioner}</td>
+                    <td className="px-3 py-2">{inv.clientName}</td>
+                    <td className="px-3 py-2">{formatCAD(inv.amountBilled)}</td>
+                    <td className="px-3 py-2">{formatCAD(inv.actualAmount)}</td>
+                    <td className={`px-3 py-2 font-medium ${deltaClass(inv.delta)}`}>{formatDelta(inv.delta)}</td>
+                    <td className="px-3 py-2">{actionLabel(inv.action)}</td>
+                  </tr>
+                );
+              }
+              const t = invoiceTotals(group.lines);
+              const practitioners = [...new Set(group.lines.map((l) => l.practitioner))];
+              return [
+                <tr key={group.key} className="bg-gray-50 font-semibold">
+                  <td className="px-3 py-2">{practitioners.length === 1 ? practitioners[0] : '(multiple)'}</td>
+                  <td className="px-3 py-2">
+                    {group.clientName}
+                    <span className="ml-2 text-xs font-normal text-gray-500">#{group.invoiceNo} · {group.totalLines} lines</span>
+                  </td>
+                  <td className="px-3 py-2">{formatCAD(t.amountBilled)}</td>
+                  <td className="px-3 py-2">{formatCAD(t.actualAmount)}</td>
+                  <td className={`px-3 py-2 ${deltaClass(t.delta)}`}>{formatDelta(t.delta)}</td>
+                  <td className="px-3 py-2">{t.excluded ? 'Excluded' : actionLabel(t.action)}</td>
+                </tr>,
+                ...group.lines.map((inv, idx) => (
+                  <tr key={getRowKey(inv)} className="hover:bg-gray-50 text-gray-600">
+                    <td className="px-3 py-1.5 pl-6 text-xs">{practitioners.length === 1 ? '' : inv.practitioner}</td>
+                    <td className="px-3 py-1.5 pl-6 text-xs">Line {group.lineNumbers[idx]} · {inv.serviceType}</td>
+                    <td className="px-3 py-1.5 text-xs">{formatCAD(inv.amountBilled)}</td>
+                    <td className="px-3 py-1.5 text-xs">{formatCAD(inv.actualAmount)}</td>
+                    <td className={`px-3 py-1.5 text-xs ${deltaClass(inv.delta)}`}>{formatDelta(inv.delta)}</td>
+                    <td className="px-3 py-1.5 text-xs">{inv.excluded ? 'Excluded' : actionLabel(inv.action)}</td>
+                  </tr>
+                )),
+              ];
+            })}
           </tbody>
         </table>
       </div>

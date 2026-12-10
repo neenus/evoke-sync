@@ -1,5 +1,6 @@
 import { InvoiceRow } from '../../types';
 import { formatCAD } from '../../utils/formatters';
+import { groupInvoiceLines, invoiceTotals } from '../../utils/invoiceGroups';
 
 interface Props {
   invoices: InvoiceRow[];
@@ -13,22 +14,24 @@ interface Stat {
 }
 
 export function ReconciliationStats({ invoices }: Props) {
-  const active = invoices.filter((i) => !i.excluded);
-  const excluded = invoices.filter((i) => i.excluded);
+  // Counts are per invoice: a multi-line QBO invoice counts once, with its combined result.
+  const invoiceResults = groupInvoiceLines(invoices).map((g) => ({ ...invoiceTotals(g.lines), isManual: g.isManual }));
+  const active = invoiceResults.filter((i) => !i.excluded);
+  const excluded = invoiceResults.filter((i) => i.excluded);
   const awaiting = active.filter((i) => i.action === 'awaiting_data');
   const noChange = active.filter((i) => i.action === 'no_change');
   const charges = active.filter((i) => i.action === 'additional_charge');
   const credits = active.filter((i) => i.action === 'credit_memo');
-  const manual = invoices.filter((i) => i.isManual);
+  const manual = invoiceResults.filter((i) => i.isManual);
 
   const chargesTotal = charges.reduce((s, i) => s + i.delta, 0);
   const creditsTotal = credits.reduce((s, i) => s + i.delta, 0);
-  const netDelta = active.reduce((s, i) => s + i.delta, 0);
+  const netDelta = Math.round(active.reduce((s, i) => s + i.delta, 0) * 100) / 100;
 
   const stats: Stat[] = [
     {
       label: 'Total',
-      value: invoices.length,
+      value: invoiceResults.length,
       sub: manual.length > 0 ? `${manual.length} manual` : undefined,
       color: 'text-gray-800',
     },
