@@ -56,6 +56,8 @@ const invoiceRowSchema = new Schema<IInvoiceRow>(
     hoursBilled: { type: Number, required: true, default: 0 },
     rate: { type: Number, required: true, default: 0 },
     amountBilled: { type: Number, required: true, default: 0 },
+    billedSessions: { type: Number },
+    billedSessionLength: { type: Number },
     isInsurance: { type: Boolean, default: false },
     actualHours: { type: Number, default: 0 },
     actualAmount: { type: Number, default: 0 },

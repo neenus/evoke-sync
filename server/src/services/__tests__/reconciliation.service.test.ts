@@ -463,6 +463,24 @@ describe('refetchInvoiceFromQBO', () => {
     vi.restoreAllMocks();
   });
 
+  it('copies per-session billing fields and clears them for an hourly line', async () => {
+    const doc = await makeReconciliation([
+      makeInvoice({ invoiceNo: '5001', rowKey: '5001:1', lineId: '1' }),
+      makeInvoice({ invoiceNo: '5001', rowKey: '5001:2', lineId: '2', billedSessions: 4, billedSessionLength: 60 }),
+    ]);
+    vi.spyOn(qboService, 'fetchInvoiceByNumber').mockResolvedValue([
+      makeInvoice({ invoiceNo: '5001', rowKey: '5001:1', lineId: '1', hoursBilled: 2.5, rate: 85, billedSessions: 5, billedSessionLength: 30 }),
+      makeInvoice({ invoiceNo: '5001', rowKey: '5001:2', lineId: '2', hoursBilled: 4, rate: 85 }),
+    ]);
+
+    await refetchInvoiceFromQBO(doc, '5001:1', fakeTokenDoc, 'X');
+    expect(doc.invoices[0].billedSessions).toBe(5);
+    expect(doc.invoices[0].billedSessionLength).toBe(30);
+    expect(doc.invoices[1].billedSessions).toBeUndefined();
+    expect(doc.invoices[1].billedSessionLength).toBeUndefined();
+    vi.restoreAllMocks();
+  });
+
   it('throws when called on a manual invoice', async () => {
     const doc = await makeReconciliation([
       makeInvoice({ invoiceNo: 'MANUAL-1', isManual: true }),
