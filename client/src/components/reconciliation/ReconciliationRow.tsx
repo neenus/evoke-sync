@@ -15,16 +15,20 @@ interface Props {
   practitionerOptions: string[];
   onUpdate: (updated: InvoiceRow) => void;
   onRefresh: () => void;
+  /** Set when this row is one line of a multi-line invoice, e.g. "Line 2" or "Line 2 of 3". */
+  lineLabel?: string;
+  /** The invoice card shows Refetch for multi-line invoices. */
+  showRefetch?: boolean;
 }
 
-const ACTION_STYLE: Record<string, string> = {
+export const ACTION_STYLE: Record<string, string> = {
   no_change: 'bg-green-50 text-green-700',
   additional_charge: 'bg-orange-50 text-orange-700',
   credit_memo: 'bg-red-50 text-red-700',
   awaiting_data: 'bg-gray-50 text-gray-500',
 };
 
-const ACTION_LABEL: Record<string, string> = {
+export const ACTION_LABEL: Record<string, string> = {
   no_change: '✅ No Change',
   additional_charge: '🔶 Additional Charge',
   credit_memo: '🔴 Credit Memo',
@@ -33,7 +37,7 @@ const ACTION_LABEL: Record<string, string> = {
 
 type ConfirmState = { title: string; message: string; onConfirm: () => void } | null;
 
-export function ReconciliationRow({ invoice, reconciliationId, readOnly, expanded, onToggle, practitionerOptions, onUpdate, onRefresh }: Props) {
+export function ReconciliationRow({ invoice, reconciliationId, readOnly, expanded, onToggle, practitionerOptions, onUpdate, onRefresh, lineLabel, showRefetch = true }: Props) {
   const [excluded, setExcluded] = useState(Boolean(invoice.excluded));
   const [sessionGroups, setSessionGroups] = useState<SessionGroup[]>(invoice.sessionGroups);
   const [rawDates, setRawDates] = useState<string[]>(() =>
@@ -210,7 +214,7 @@ export function ReconciliationRow({ invoice, reconciliationId, readOnly, expande
         >
           <div className="flex-1 grid grid-cols-6 gap-2 text-sm">
             <span className={`font-medium col-span-2 ${excluded ? 'line-through text-gray-400' : 'text-gray-900'}`}>
-              {invoice.clientName}
+              {lineLabel ?? invoice.clientName}
               {invoice.notes && (
                 <span title="Has notes" className="text-xs text-blue-500 ml-2">📝</span>
               )}
@@ -260,7 +264,7 @@ export function ReconciliationRow({ invoice, reconciliationId, readOnly, expande
 
         {expanded && (
           <div className="border-t border-gray-100 px-4 py-4 space-y-4">
-            {!invoice.isManual && !readOnly && (
+            {!invoice.isManual && !readOnly && showRefetch && (
               <div className="flex justify-end">
                 <button
                   onClick={handleRefetch}

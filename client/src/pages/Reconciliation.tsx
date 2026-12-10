@@ -5,13 +5,14 @@ import { ProgressBar } from '../components/shared/ProgressBar';
 import { MonthSelector } from '../components/reconciliation/MonthSelector';
 import { BillingNotesEditor } from '../components/reconciliation/BillingNotesEditor';
 import { PractitionerUpload } from '../components/reconciliation/PractitionerUpload';
-import { ReconciliationRow } from '../components/reconciliation/ReconciliationRow';
+import { InvoiceGroupCard } from '../components/reconciliation/InvoiceGroupCard';
 import { SummaryPanel } from '../components/reconciliation/SummaryPanel';
 import { ApprovalBlock } from '../components/reconciliation/ApprovalBlock';
 import { AddManualInvoiceModal } from '../components/reconciliation/AddManualInvoiceModal';
 import { ReconciliationStats } from '../components/reconciliation/ReconciliationStats';
 import { ReconciliationMonth, InvoiceRow } from '../types';
 import { getRowKey } from '../utils/invoiceRow';
+import { groupInvoiceLines } from '../utils/invoiceGroups';
 
 const STEPS = ['Setup', 'Billing Notes', 'Upload', 'Reconcile', 'Approve'];
 
@@ -272,6 +273,7 @@ export function Reconciliation() {
 
           {Object.entries(byPractitioner).map(([practitioner, invoices]) => {
             const isOpen = expandedPractitioners.has(practitioner);
+            const groups = groupInvoiceLines(invoices, reconciliation.invoices);
             return (
               <div key={practitioner} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
                 <button
@@ -289,7 +291,7 @@ export function Reconciliation() {
                   <span className="text-sm font-semibold text-gray-800">{practitioner}</span>
                   <div className="flex items-center gap-3">
                     <span className="text-xs text-gray-500">
-                      {invoices.length} invoice{invoices.length > 1 ? 's' : ''}
+                      {groups.length} invoice{groups.length > 1 ? 's' : ''}
                     </span>
                     <svg
                       className={`w-4 h-4 text-gray-400 transition-transform duration-150 ${isOpen ? '' : '-rotate-90'}`}
@@ -301,14 +303,14 @@ export function Reconciliation() {
                 </button>
                 {isOpen && (
                   <div className="p-4 space-y-2">
-                    {invoices.map((inv) => (
-                      <ReconciliationRow
-                        key={getRowKey(inv)}
-                        invoice={inv}
+                    {groups.map((group) => (
+                      <InvoiceGroupCard
+                        key={group.key}
+                        group={group}
                         reconciliationId={reconciliation._id}
                         readOnly={isApproved}
-                        expanded={expandedInvoiceNo === getRowKey(inv)}
-                        onToggle={() => setExpandedInvoiceNo((prev) => (prev === getRowKey(inv) ? null : getRowKey(inv)))}
+                        expandedRowKey={expandedInvoiceNo}
+                        onToggleRow={(rowKey) => setExpandedInvoiceNo((prev) => (prev === rowKey ? null : rowKey))}
                         practitionerOptions={practitionerOptions}
                         onUpdate={handleInvoiceUpdate}
                         onRefresh={refreshReconciliation}
